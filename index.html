@@ -97,7 +97,7 @@ Exercise(){
   const w=workouts(),pr={};for(const s of w)for(const e of s.ex){const k=e.n.toLowerCase();if(+e.kg&&(!pr[k]||+e.kg>pr[k].kg))pr[k]={n:e.n,kg:+e.kg}}
   return `<h1>Exercise and gym</h1><div class="row">${btn("wedit","Log a workout","","go")}</div><div class="cards stats">${stat(w.filter(x=>x.date>add(T,-7)).length,"last 7 days")}${stat(w.filter(x=>x.date>add(T,-30)).length,"last 30 days")}${stat(w.length,"all sessions")}</div><div class="card"><h2>Personal records</h2>${Object.values(pr).map(p=>`<p>${btn("exname",esc(p.n),p.n)} ${p.kg} kg</p>`).join("")||"<p>Log a workout with weights to set your first record.</p>"}</div><div class="cards">${logs(w)}</div>`;
 },
-Settings(){return `<h1>Settings</h1><div class="card"><div class="row"><input id="pname" placeholder="Your name" value="${esc(prefs().name)}">${btn("pname","Save name")}${btn("theme","Switch theme")}</div><div class="row">${btn("export","Show backup")}${btn("import","Restore from backup")}</div></div>`}
+Settings(){return `<h1>Settings</h1><div class="card"><div class="row"><input id="pname" placeholder="Your name" value="${esc(prefs().name)}">${btn("pname","Save name")}${btn("theme","Switch theme")}</div><div class="row">${btn("export","Show backup")}${btn("import","Restore from backup")}${btn("signout","Sign out")}</div></div>`}
 };
 function render(){
   document.documentElement.dataset.theme=prefs().theme||"dark";
@@ -194,14 +194,64 @@ setInterval(()=>{
   const now=iso(new Date());
   if(now!==T){T=sel=armedDate=now;render()}else if(view==="Dashboard")render();
 },60000);
-(async()=>{
+const SB="https://ziftfwhlroosdddqdpyx.supabase.co",PK="sb_publishable_UVBqTySq8KTgTyfSPd98iQ_yWSGPa46",SK="sb_session";
+let session=null,pending=0,writes=0,refreshing=null;
+try{session=JSON.parse(localStorage.getItem(SK))}catch(e){}
+function keep(v){session=v;try{v?localStorage.setItem(SK,JSON.stringify(v)):localStorage.removeItem(SK)}catch(e){}}
+const auth=(type,body)=>fetch(SB+"/auth/v1/token?grant_type="+type,{method:"POST",headers:{apikey:PK,"Content-Type":"application/json"},body:JSON.stringify(body)});
+async function refresh(){
+  const r=await auth("refresh_token",{refresh_token:session.refresh_token});
+  if(r.ok)keep(await r.json());else if(r.status<500&&r.status!==429){keep(null);location.reload()}
+}
+async function api(path,opt={},again=true){
+  const r=await fetch(SB+"/rest/v1/records"+path,{...opt,headers:{apikey:PK,Authorization:"Bearer "+session.access_token,"Content-Type":"application/json",...opt.headers}});
+  if(r.status===401&&again){await(refreshing||(refreshing=refresh().finally(()=>refreshing=null)));return api(path,opt,false)}
+  if(!r.ok)throw new Error(r.status);
+  return r;
+}
+async function track(job){pending++;writes++;try{await job()}finally{pending--}}
+const cloud={doc:id=>({
+  set:v=>track(()=>api("?on_conflict=user_id,id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates"},body:JSON.stringify({id,data:v})})),
+  delete:()=>track(()=>api("?id=eq."+encodeURIComponent(id),{method:"DELETE"}))
+})};
+async function pull(){
+  const before=writes,rows=await(await api("?select=id,data")).json();
+  if(pending||writes!==before)return false;
+  data=Object.fromEntries(rows.map(x=>[x.id,x.data]));return true;
+}
+async function sync(){
+  if(!col||pending)return;
+  try{const old=JSON.stringify(data);if(await pull()&&(msg||old!==JSON.stringify(data))){msg="";if(!$("#dlg").open&&view!=="Settings")render()}}catch(e){}
+}
+setInterval(sync,10000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)sync()});
+function login(error){
+  $("#nav").innerHTML="";
+  $("#main").innerHTML=`<div class="card"><h1>Sign in</h1><input id="em" type="email" placeholder="Email" autocomplete="username"> <input id="pw" type="password" placeholder="Password" autocomplete="current-password"> <button id="in" class="go">Sign in</button><p role="alert">${esc(error||"")}</p></div>`;
+  $("#in").onclick=async()=>{
+    $("#in").disabled=true;
+    try{
+      const r=await auth("password",{email:$("#em").value.trim(),password:$("#pw").value});
+      if(!r.ok)return login("That email or password didn’t work.");
+      keep(await r.json());start();
+    }catch(e){login("Couldn’t connect. Check your internet and try again.")}
+  };
+  $("#pw").onkeydown=e=>{if(e.key==="Enter")$("#in").click()};
+}
+async function start(){
+  $("#main").textContent="Loading your tracker…";
   try{
-    const db=window.claude&&await window.claude.use("db"),user=db&&await window.claude.use("user");
-    if(user){const c=db.collection("data/users/"+await user.id()),snap=await c.get();for(const d of snap.docs)data[d.id]=JSON.parse(JSON.stringify(d.data()));col=c;c.onSnapshot(s=>{if(s.metadata.fromCache)return;data=Object.fromEntries(s.docs.map(d=>[d.id,JSON.parse(JSON.stringify(d.data()))]));if(!$("#dlg").open&&view!=="Settings")render()})}
-    else{try{data=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}msg="Saving in this browser only."}
+    await pull();col=cloud;
+    let local=null;try{local=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+    if(!Object.keys(data).length&&local&&local.habits&&local.habits.list.length)for(const[k,v]of Object.entries(local))put(k,v);
     render();
-  }catch(e){$("#main").textContent="Your tracker couldn’t load. Close this page and open it again."}
-})();
+  }catch(e){
+    $("#main").innerHTML=`<p>Your tracker couldn’t load. Check your internet and reload the page.</p><button id="out">Sign out</button>`;
+    $("#out").onclick=()=>{keep(null);login()};
+  }
+}
+act.signout=()=>{keep(null);location.reload()};
+session?start():login();
 </script>
 </body>
 </html>
