@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Habit tracker 2027</title>
+<meta name="claude:search" content="A personal habit and workout tracker with a dashboard, calendar, streaks, habit management and a gym log for sets, reps and weights, plus personal records, dark and light themes and backup export. Also a daily routine or fitness journal.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px);--bg:#101828;--card:#212c3f;--ink:#eaf1ef;--soft:#a3b2c2;--line:#2d3f56;--mark:#f2a900;color-scheme:dark}
+:root[data-theme=light]{--bg:#eef3f1;--card:#fff;--ink:#14263d;--soft:#566579;--line:#cfdad7;color-scheme:light}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Bricolage Grotesque",system-ui,sans-serif}
+#app{display:flex;max-width:68rem;margin:auto}nav{width:12rem;flex:none;padding:1rem;display:flex;flex-direction:column;gap:.35rem}
+main{flex:1;min-width:0;padding:1rem}h1{margin:.2rem 0;font-size:1.9rem}h2{font-size:1.1rem;margin:0 0 .5rem}p{margin:.3rem 0;color:var(--soft);overflow-wrap:anywhere}
+button,input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:.55rem;padding:.45rem .7rem;max-width:100%}
+button{cursor:pointer;transition:.15s}button:hover{border-color:var(--mark)}.on,.go{background:var(--mark);border-color:var(--mark);color:#14263d;font-weight:700}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:.75rem;margin:.75rem 0}
+.stats{grid-template-columns:repeat(auto-fill,minmax(8rem,1fr))}.card{background:var(--card);border-radius:1rem;padding:1rem;overflow-wrap:anywhere;margin-bottom:.1rem}
+.big{font-size:1.8rem;font-weight:700;display:block}.row{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin:.5rem 0}
+.bar{height:.4rem;background:var(--line);border-radius:1rem;overflow:hidden}.bar i{display:block;height:100%}
+.week{display:flex;gap:.5rem;height:8rem;align-items:flex-end;text-align:center}.week div{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;font-size:.75rem}.week i{background:var(--mark);border-radius:.3rem}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:.25rem}.cal button{padding:.4rem 0}.cal .full{background:#2f9e73;color:#fff}.cal .part{background:#c98a00;color:#fff}.cal .miss{background:#b4495a;color:#fff}.cal .sel{outline:3px solid var(--ink)}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:1rem;width:min(30rem,94vw)}dialog label{display:block;margin:.5rem 0}dialog label>input,dialog label>select,textarea{display:block;width:100%}
+.brand,.hrow{display:flex;justify-content:space-between;align-items:center;gap:.75rem}.pill{border:0;border-radius:2rem;background:#163d34;color:#4ade80;font-size:.85rem;font-weight:700;padding:.3rem .7rem;overflow-wrap:anywhere}.pill.wait{background:#3a4558;color:#fff}.duo{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin:1rem 0}.hrow{background:var(--card);border-radius:.8rem;padding:.6rem .8rem;margin:.6rem 0}.name{border:0;background:none;text-align:left;padding:0;min-width:0;flex:1}.name b{display:block;font-size:1.05rem}.name small{color:var(--soft)}.ex input{width:4.6rem}.ex input.n{width:100%}
+@media(max-width:700px){#app{display:block}nav{width:auto;flex-direction:row;overflow-x:auto}nav button{white-space:nowrap}}
+</style>
+</head>
+<body>
+<div id="app"><nav id="nav"></nav><main id="main">Loading your tracker…</main></div>
+<dialog id="dlg"></dialog>
+<script>
+const $=s=>document.querySelector(s),KEY="habits2027";
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+const day=s=>new Date(s+"T12:00"),add=(s,n)=>{const d=day(s);d.setDate(d.getDate()+n);return iso(d)};
+let T=iso(new Date()),uid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+let data={},col=null,view="Dashboard",sel=T,msg="",armed="",chain=Promise.resolve();
+const habits=()=>(data.habits||{}).list||[],live=()=>habits().filter(h=>!h.off);
+const prefs=()=>data.prefs||{};
+const workouts=()=>Object.keys(data).filter(k=>k[0]==="w").map(k=>({...data[k],id:k})).sort((a,b)=>b.date.localeCompare(a.date));
+const raw=(h,s)=>(data["d"+s.slice(0,7)]||{})[h.id+"_"+s.slice(8)];
+const hours=h=>/hour/i.test(h.target||""),counted=h=>parseFloat(h.target)>0&&!hours(h);
+const mark=(h,s)=>{const v=raw(h,s);return v&&v!==1&&counted(h)&&!(parseFloat(v.q)>=parseFloat(h.target))?undefined:v};
+function label(h,m){
+  if(m)return m.q||"Done ✓";
+  if(counted(h))return (parseFloat((raw(h,T)||{}).q)||0)+" / "+h.target;
+  if(hours(h)){const d=new Date(),left=1440-d.getHours()*60-d.getMinutes();return Math.floor(left/60)+"h "+left%60+"m left"}
+  return "Pending";
+}
+const due=(h,s)=>(!h.days||h.days.includes(day(s).getDay()))&&s>=(h.from||"2026-12-29");
+
+function put(id,v){
+  if(v===null)delete data[id];else data[id]=v;
+  if(col){const copy=v===null?null:JSON.parse(JSON.stringify(v));
+    chain=chain.then(()=>copy===null?col.doc(id).delete():col.doc(id).set(copy)).catch(()=>{msg="A change didn’t save. Check your connection and make it again.";render()});
+  }else try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){msg="This view can’t save. Export a backup before closing."}
+}
+function setMark(h,s,v){const k="d"+s.slice(0,7),m={...data[k]},i=h.id+"_"+s.slice(8);if(v)m[i]=v;else delete m[i];put(k,m)}
+function streaks(test){
+  const all=Object.keys(data).filter(k=>/^d\d/.test(k)).flatMap(k=>Object.keys(data[k]).map(i=>k.slice(1)+"-"+i.split("_")[1])).sort();
+  let best=0,run=0;
+  for(let s=all[0]||T;s<=T;s=add(s,1)){const r=test(s);if(r===true)best=Math.max(best,++run);else if(r===false&&s<T)run=0}
+  return[run,best];
+}
+const hStreak=h=>streaks(s=>mark(h,s)?true:due(h,s)?false:null);
+
+const btn=(a,label,arg="",cls="")=>`<button data-a="${a}" data-v="${esc(arg)}" class="${cls}">${label}</button>`;
+const stat=(n,l)=>`<div class="card"><span class="big">${n}</span>${l}</div>`;
+function card(h,s){
+  const on=mark(h,s),last=[0,1,2,3,4,5,6].map(i=>add(s,-i)).filter(d=>due(h,d)||mark(h,d)),done=last.filter(d=>mark(h,d)).length;
+  return `<div class="card" style="border-top:3px solid ${esc(h.color||"#f2a900")}"><h2>${esc(h.icon||"⭐")} ${esc(h.name)}</h2><p>${esc(h.cat||"General")}, ${!h.days||h.days.length===7?"daily":h.days.length+" days a week"}${h.target?", target "+esc(h.target):""}${h.time?" at "+esc(h.time):""}</p><p>${esc(h.note||"")}</p>${on&&on!==1?`<p>Logged: ${esc(on.q)} ${esc(on.n)}</p>`:""}<div class="bar"><i style="width:${last.length?done/last.length*100:0}%;background:${esc(h.color||"#f2a900")}"></i></div><p>Streak ${hStreak(h)[0]}, ${done} of ${last.length} in the last 7 days</p><div class="row">${s<=T?btn("tick",on?"Done ✓":"Mark done",h.id,on?"on":""):""}${btn("open",/exercise|gym/i.test(h.name)?"Open workouts":"Log details",h.id)}</div></div>`;
+}
+function calendar(){
+  const d=day(sel),y=d.getFullYear(),m=d.getMonth(),n=new Date(y,m+1,0).getDate();
+  let h=`<div class="card"><div class="row">${btn("mon","‹",-1)}<h2>${d.toLocaleDateString("en",{month:"long",year:"numeric"})}</h2>${btn("mon","›",1)}</div><div class="cal">`+["Mo","Tu","We","Th","Fr","Sa","Su"].map(x=>`<span>${x}</span>`).join("")+"<span></span>".repeat((new Date(y,m,1).getDay()+6)%7);
+  for(let i=1;i<=n;i++){const s=iso(new Date(y,m,i)),list=live().filter(x=>due(x,s)||mark(x,s)),c=list.filter(x=>mark(x,s)).length;
+    const cls=s>T||!list.length?"":c===list.length?"full":c?"part":s<T?"miss":"";
+    h+=btn("date",i,s,cls+(s===sel?" sel":""))}
+  return h+"</div><p>Green is complete, amber partial, red missed.</p></div>";
+}
+function logs(list){return list.map(w=>`<div class="card"><h2>${esc(w.type)}, ${esc(w.date)}</h2>${w.ex.map(e=>`<p>${btn("exname",esc(e.n),e.n)} ${e.s||e.r?`${+e.s} × ${+e.r} × ${+e.kg} kg`:""} ${+e.min?+e.min+" min":""} ${+e.km?+e.km+" km":""}</p>`).join("")}<p>${esc(w.note)}</p><div class="row">${btn("wedit","Edit",w.id)}${btn("wdel",armed===w.id?"Tap again to delete":"Delete",w.id)}</div></div>`).join("")}
+
+const views={
+Dashboard(){
+  const todays=live().filter(h=>due(h,T)),done=todays.filter(h=>mark(h,T)).length,[cur,best]=streaks(s=>live().some(h=>mark(h,s))?true:false);
+  const week=[6,5,4,3,2,1,0].map(i=>{const s=add(T,-i),l=live().filter(h=>due(h,s)||mark(h,s)),p=l.length?Math.round(l.filter(h=>mark(h,s)).length/l.length*100):0;return `<div>${p}%<i style="height:${p*.7}%"></i>${day(s).toLocaleDateString("en",{weekday:"short"})}</div>`}).join("");
+  
+  const rows=todays.map(h=>{const m=mark(h,T);return `<div class="hrow">${btn("open",`<b>${esc(h.name)}</b><small>${esc(h.cat||"General")} · 🔥 ${hStreak(h)[0]} day streak, best ${hStreak(h)[1]}</small>`,h.id,"name")}${btn("tick",esc(label(h,m)),h.id,m?"pill":"pill wait")}</div>`}).join("");
+  return `<div class="brand"><b>MY DAILY</b><span class="pill">Your journey</span></div><h1>${prefs().name?esc(prefs().name)+", build":"Build"} better habits.</h1><p>${new Date().toLocaleDateString("en",{weekday:"long",month:"long",day:"numeric"})} · Your daily overview</p><div class="duo">${stat(done+"/"+todays.length,"Habits completed")}${stat(cur,"Day streak 🔥")}</div><p>${habits().length} habits in total, ${todays.length?Math.round(done/todays.length*100):0}% complete today, longest streak ${best}.</p><h2>Today’s habits</h2>${rows||"<p>Nothing scheduled yet. Add habits under My habits.</p>"}<div class="card"><h2>Last 7 days</h2><div class="week">${week}</div></div>`;
+},
+History(){
+  const recent=[...Array(14).keys()].map(i=>add(T,-i)).flatMap(s=>habits().filter(h=>mark(h,s)).map(h=>`<p>${s}: ${esc(h.name)}</p>`)).slice(0,8).join("");
+  return `<h1>History</h1><div class="cards">${calendar()}<div class="card"><h2>Recent activity</h2>${recent||"<p>Your completed habits will appear here.</p>"}</div></div><h2>${sel}</h2><div class="cards">${live().filter(h=>sel<=T&&(due(h,sel)||mark(h,sel))).map(h=>card(h,sel)).join("")}${logs(workouts().filter(w=>w.date===sel))}</div>`;
+},
+"My habits"(){return `<h1>My habits</h1><div class="row">${btn("hedit","New habit","","go")}${btn("seed","Add suggested habits")}</div><div class="cards">${habits().map(h=>`<div class="card"><h2>${esc(h.icon||"⭐")} ${esc(h.name)}</h2><p>${h.off?"Archived":esc(h.cat||"General")}</p><div class="row">${btn("hedit","Edit",h.id)}${btn("arch",h.off?"Resume":"Archive",h.id)}${btn("hdel",armed===h.id?"Tap again to delete":"Delete",h.id)}</div></div>`).join("")}</div>`},
+Exercise(){
+  const w=workouts(),pr={};for(const s of w)for(const e of s.ex){const k=e.n.toLowerCase();if(+e.kg&&(!pr[k]||+e.kg>pr[k].kg))pr[k]={n:e.n,kg:+e.kg}}
+  return `<h1>Exercise and gym</h1><div class="row">${btn("wedit","Log a workout","","go")}</div><div class="cards stats">${stat(w.filter(x=>x.date>add(T,-7)).length,"last 7 days")}${stat(w.filter(x=>x.date>add(T,-30)).length,"last 30 days")}${stat(w.length,"all sessions")}</div><div class="card"><h2>Personal records</h2>${Object.values(pr).map(p=>`<p>${btn("exname",esc(p.n),p.n)} ${p.kg} kg</p>`).join("")||"<p>Log a workout with weights to set your first record.</p>"}</div><div class="cards">${logs(w)}</div>`;
+},
+Settings(){return `<h1>Settings</h1><div class="card"><div class="row"><input id="pname" placeholder="Your name" value="${esc(prefs().name)}">${btn("pname","Save name")}${btn("theme","Switch theme")}</div><div class="row">${btn("export","Show backup")}${btn("import","Restore from backup")}</div></div>`}
+};
+function render(){
+  document.documentElement.dataset.theme=prefs().theme||"dark";
+  $("#nav").innerHTML=Object.keys(views).filter(v=>v!=="Exercise").map(v=>btn("go",v,v,v===view?"on":"")).join("");
+  $("#main").innerHTML=(msg?`<p role="status">${esc(msg)}</p>`:"")+views[view]();
+}
+const field=(l,id,v="",type="text")=>`<label>${l}<input id="${id}" type="${type}" value="${esc(v)}"></label>`;
+function open(html,save){
+  const d=$("#dlg");d.innerHTML=html+`<p id="err" role="alert"></p><div class="row"><button id="ok" class="go">Save</button><button id="no">Cancel</button></div>`;
+  $("#no").onclick=()=>d.close();
+  $("#ok").onclick=()=>{const e=save();if(e)$("#err").textContent=e;else{d.close();render()}};
+  d.showModal();
+}
+function habitForm(id){
+  const h=habits().find(x=>x.id===id)||{days:[0,1,2,3,4,5,6],color:"#f2a900",icon:"⭐"};
+  open(field("Name","fn",h.name)+field("Icon (emoji)","fi",h.icon)+field("Color","fc",h.color,"color")+field("Category","fk",h.cat)+field("Target (e.g. 20 pages)","ft",h.target)+field("Preferred time (shown only, no alert)","fr",h.time,"time")+field("Notes","fo",h.note)+`<div class="row">${["Su","Mo","Tu","We","Th","Fr","Sa"].map((d,i)=>`<label><input type="checkbox" value="${i}" ${!h.days||h.days.includes(i)?"checked":""}>${d}</label>`).join("")}</div>`,()=>{
+    const name=$("#fn").value.trim(),days=[...document.querySelectorAll("#dlg [type=checkbox]:checked")].map(x=>+x.value);
+    if(!name||!days.length)return "Enter a name and pick at least one day.";
+    const n={...h,id:h.id||uid("h"),from:h.id?h.from||null:T,name,days,icon:$("#fi").value,color:$("#fc").value,cat:$("#fk").value,target:$("#ft").value,time:$("#fr").value,note:$("#fo").value};
+    put("habits",{list:h.id?habits().map(x=>x.id===n.id?n:x):[...habits(),n]});
+  });
+}
+function workoutForm(id){
+  const w=data[id]||{date:sel<=T?sel:T,type:"Chest",ex:[{}],note:""};
+  const row=e=>`<div class="ex card"><input class="n" data-f="n" placeholder="Exercise name" value="${esc(e.n)}">${[["s","sets"],["r","reps"],["kg","kg"],["min","min"],["km","km"]].map(([f,l])=>`<input data-f="${f}" type="number" min="0" step="any" placeholder="${l}" aria-label="${l}" value="${esc(e[f])}">`).join("")}</div>`;
+  open(field("Date","wd",w.date,"date")+`<label>Type<select id="wt">${["Chest","Back","Legs","Shoulders","Arms","Cardio","Full Body"].map(t=>`<option ${t===w.type?"selected":""}>${t}</option>`).join("")}</select></label><div id="rows">${w.ex.map(row).join("")}</div><button id="more">Add exercise</button><label>Notes<textarea id="wn">${esc(w.note)}</textarea></label>`,()=>{
+    const ex=[...document.querySelectorAll(".ex")].map(r=>Object.fromEntries([...r.querySelectorAll("input")].map(i=>[i.dataset.f,i.value.trim()]))).filter(e=>e.n);
+    const date=$("#wd").value;
+    if(!date||date>T)return "Choose today or an earlier date.";
+    if(!ex.length)return "Name at least one exercise.";
+    put(id||uid("w"),{date,type:$("#wt").value,ex,note:$("#wn").value});
+    const h=live().find(h=>/exercise|gym/i.test(h.name));if(h&&!mark(h,date))setMark(h,date,1);
+  });
+  $("#more").onclick=()=>$("#rows").insertAdjacentHTML("beforeend",row({}));
+}
+const sessions=m=>m.s?[...m.s]:m.q||m.n?[{c:m.c??m.q,t:m.t,n:m.n,at:""}]:[];
+function total(list){
+  let num=0,unit="",sec=0,text="";
+  for(const x of list){
+    const m=/^([\d.]+)\s*(.*)$/.exec(x.c||"");
+    if(m){num+=+m[1]||0;unit=m[2]||unit}else if(x.c)text=x.c;
+    if(x.t){const p=String(x.t).split(":");sec+=Math.round(parseFloat(p[0])*60+(+p[1]||0))||0}
+  }
+  return[num?+num.toFixed(2)+(unit?" "+unit:""):text,sec?"⏱ "+Math.floor(sec/60)+":"+String(sec%60).padStart(2,"0"):""].filter(Boolean).join(", ");
+}
+const mem={};
+function timer(id){
+  const k="t_"+id,b=$("#tb"),v=$("#tv");
+  let start=mem[k]||0;try{start=+localStorage.getItem(k)||start}catch(e){}
+  const fmt=()=>{const s=Math.max(0,Math.round((Date.now()-start)/1000));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
+  const show=()=>{b.textContent=start?"Stop timer":"Start timer";if(start)v.textContent=fmt()};
+  const tick=setInterval(()=>{if(!b.isConnected||!$("#dlg").open)clearInterval(tick);else show()},500);
+  b.onclick=()=>{
+    if(start){v.textContent=$("#lt").value=fmt();start=0;delete mem[k];try{localStorage.removeItem(k)}catch(e){}}
+    else{start=mem[k]=Date.now();try{localStorage.setItem(k,start)}catch(e){}v.textContent="0:00"}
+    show();
+  };
+  show();
+}
+const act={
+go:v=>{view=v},date:v=>{sel=v},mon:v=>{const d=day(sel);sel=iso(new Date(d.getFullYear(),d.getMonth()+ +v,1))},
+tick:v=>{const h=habits().find(x=>x.id===v),s=armedDate;if(counted(h)&&!mark(h,s))return act.open(v);setMark(h,s,mark(h,s)?0:1)},
+open:v=>{const h=habits().find(x=>x.id===v);if(/exercise|gym/i.test(h.name)){view="Exercise";return}
+  const o=raw(h,armedDate)||{},hist=Object.keys(data).filter(k=>/^d\d/.test(k)).flatMap(k=>Object.entries(data[k]).filter(([i])=>i.startsWith(h.id+"_")).map(([i,x])=>[k.slice(1)+"-"+i.split("_")[1],x])).sort().reverse();
+  open(`<h2>${esc(h.name)}</h2>`+field("Date","ld",armedDate,"date")+(o.q?`<p>Logged ${armedDate===T?"today":"that day"}: <b>${esc(o.q)}</b></p>`+sessions(o).map(x=>`<p>${esc(x.at)} ${esc(x.c)} ${esc(x.t)} ${esc(x.n)}</p>`).join(""):"")+field("How many this time (e.g. 2 pages)","lc")+field("Time this time (minutes:seconds)","lt")+`<div class="row"><button id="tb">Start timer</button><b id="tv">0:00</b></div>`+field("What you did","ln")+hist.slice(0,10).map(([s,x])=>`<p>${s}: ${esc(x.q||"done")} ${esc(x.n)}</p>`).join(""),()=>{const s=$("#ld").value,c=$("#lc").value.trim(),t=$("#lt").value.trim(),n=$("#ln").value;if(!s||s>T)return "Choose today or an earlier date.";
+    const prev=raw(h,s),list=prev&&prev!==1?sessions(prev):[];
+    if(c||t||n)list.push({c,t,n,at:new Date().toLocaleTimeString("en",{hour:"numeric",minute:"2-digit"})});
+    if(!list.length&&counted(h))return "Enter how many you did.";
+    setMark(h,s,list.length?{q:total(list),n:list.map(x=>x.n).filter(Boolean).join("; "),s:list}:1)});
+  timer(h.id)},
+hedit:habitForm,wedit:workoutForm,
+arch:v=>put("habits",{list:habits().map(h=>h.id===v?{...h,off:!h.off}:h)}),
+hdel:v=>{if(armed!==v){armed=v;return}put("habits",{list:habits().filter(h=>h.id!==v)})},
+wdel:v=>{if(armed!==v){armed=v;return}put(v,null)},
+exname:v=>{const rows=workouts().flatMap(w=>w.ex.filter(e=>e.n.toLowerCase()===v.toLowerCase()).map(e=>`<p>${esc(w.date)}: ${+e.s} × ${+e.r} × ${+e.kg} kg ${+e.min?+e.min+" min":""} ${+e.km?+e.km+" km":""}</p>`));open(`<h2>${esc(v)}</h2>${rows.join("")}`,()=>"")},
+seed:()=>{const have=habits().map(h=>h.name);const more=[["🏋️","Exercise / Gym"],["📚","Reading books"],["💼","Studying SAP Business One"],["💻","Learning programming"],["📈","Studying ICT trading concepts"],["🎯","Practicing trading"],["💧","Drinking water"],["😴","Sleeping on time"],["🌅","Morning routine"],["🌱","Personal development"]].filter(x=>!have.includes(x[1])).map(([icon,name])=>({id:uid("h"),icon,name,from:T}));put("habits",{list:[...habits(),...more]})},
+pname:()=>put("prefs",{...prefs(),name:$("#pname").value.trim()}),
+theme:()=>put("prefs",{...prefs(),theme:prefs().theme==="light"?"dark":"light"}),
+export:()=>open(`<h2>Your backup</h2><p>Copy all of this and keep it somewhere safe.</p><textarea rows="10" readonly>${esc(JSON.stringify(data))}</textarea>`,()=>""),
+import:()=>open(`<h2>Restore</h2><p>Paste a backup. Matching records are replaced.</p><textarea id="im" rows="10"></textarea>`,()=>{let o;try{o=JSON.parse($("#im").value)}catch(e){return "That isn’t a complete backup. Paste the whole text."}
+  const ok=Object.entries(o||{}).filter(([k,v])=>/^(habits|prefs|d\d{4}-\d\d|w[a-z0-9]+)$/.test(k)&&v&&typeof v==="object"&&(k!=="habits"||Array.isArray(v.list))&&(k[0]!=="w"||(typeof v.date==="string"&&Array.isArray(v.ex))));
+  if(!ok.length)return "No tracker records found in that text.";ok.forEach(([k,v])=>put(k,v))})
+};
+let armedDate=T;
+document.addEventListener("click",e=>{
+  const b=e.target.closest("[data-a]");if(!b)return;
+  const a=b.dataset.a;
+  armedDate=view==="History"&&sel<=T&&b.closest(".cards")&&b.closest(".cards").previousElementSibling?.textContent===sel?sel:T;
+  if(a!=="hdel"&&a!=="wdel")armed="";
+  act[a](b.dataset.v);if(!$("#dlg").open)render();
+});
+setInterval(()=>{
+  if($("#dlg").open||!$("#nav").innerHTML)return;
+  const now=iso(new Date());
+  if(now!==T){T=sel=armedDate=now;render()}else if(view==="Dashboard")render();
+},60000);
+(async()=>{
+  try{
+    const db=window.claude&&await window.claude.use("db"),user=db&&await window.claude.use("user");
+    if(user){const c=db.collection("data/users/"+await user.id()),snap=await c.get();for(const d of snap.docs)data[d.id]=JSON.parse(JSON.stringify(d.data()));col=c;c.onSnapshot(s=>{if(s.metadata.fromCache)return;data=Object.fromEntries(s.docs.map(d=>[d.id,JSON.parse(JSON.stringify(d.data()))]));if(!$("#dlg").open&&view!=="Settings")render()})}
+    else{try{data=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}msg="Saving in this browser only."}
+    render();
+  }catch(e){$("#main").textContent="Your tracker couldn’t load. Close this page and open it again."}
+})();
+</script>
+</body>
+</html>
