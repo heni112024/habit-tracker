@@ -44,11 +44,19 @@ const prefs=()=>data.prefs||{};
 const workouts=()=>Object.keys(data).filter(k=>k[0]==="w").map(k=>({...data[k],id:k})).sort((a,b)=>b.date.localeCompare(a.date));
 const raw=(h,s)=>(data["d"+s.slice(0,7)]||{})[h.id+"_"+s.slice(8)];
 const hours=h=>/hour/i.test(h.target||""),counted=h=>parseFloat(h.target)>0&&!hours(h);
-const mark=(h,s)=>{const v=raw(h,s);return v&&v!==1&&counted(h)&&!(parseFloat(v.q)>=parseFloat(h.target))?undefined:v};
+const mark=(h,s)=>{if(hours(h))return s>=(h.from||"2026-12-29")&&s<=T&&!slipped(h,s)?1:undefined;const v=raw(h,s);return v&&v!==1&&counted(h)&&!(parseFloat(v.q)>=parseFloat(h.target))?undefined:v};
+const slips=()=>prefs().slips||[],slipped=(h,d)=>slips().some(x=>x.h===h.id&&x.date===d);
+const stamps=h=>slips().filter(x=>x.h===h.id).map(x=>+new Date(x.date+"T"+(x.at||"00:00"))).sort((a,b)=>a-b);
+const begin=h=>+new Date((h.from||"2026-12-29")+"T00:00"),since=h=>stamps(h).pop()||begin(h);
+function clean(h){
+  const p=[begin(h),...stamps(h),Date.now()],gaps=p.slice(1).map((t,i)=>Math.max(0,Math.floor((t-p[i])/864e5)));
+  return[gaps[gaps.length-1],Math.max(...gaps)];
+}
 function label(h,m){
+  if(hours(h)){const n=Math.max(0,Math.floor((Date.now()-since(h))/60000));return Math.floor(n/1440)+"d "+Math.floor(n%1440/60)+"h "+n%60+"m clean"}
+  if(slipped(h,T))return "Slipped";
   if(m)return m.q||"Done ✓";
   if(counted(h))return (parseFloat((raw(h,T)||{}).q)||0)+" / "+h.target;
-  if(hours(h)){const d=new Date(),left=1440-d.getHours()*60-d.getMinutes();return Math.floor(left/60)+"h "+left%60+"m left"}
   return "Pending";
 }
 const due=(h,s)=>(!h.days||h.days.includes(day(s).getDay()))&&s>=(h.from||"2026-12-29");
@@ -63,10 +71,10 @@ function setMark(h,s,v){const k="d"+s.slice(0,7),m={...data[k]},i=h.id+"_"+s.sli
 function streaks(test){
   const all=Object.keys(data).filter(k=>/^d\d/.test(k)).flatMap(k=>Object.keys(data[k]).map(i=>k.slice(1)+"-"+i.split("_")[1])).sort();
   let best=0,run=0;
-  for(let s=all[0]||T;s<=T;s=add(s,1)){const r=test(s);if(r===true)best=Math.max(best,++run);else if(r===false&&s<T)run=0}
+  for(let s=all[0]||T;s<=T;s=add(s,1)){const r=test(s);if(r===true)best=Math.max(best,++run);else if(r==="slip"||r===false&&s<T)run=0}
   return[run,best];
 }
-const hStreak=h=>streaks(s=>mark(h,s)?true:due(h,s)?false:null);
+const hStreak=h=>hours(h)?clean(h):streaks(s=>slipped(h,s)?"slip":mark(h,s)?true:due(h,s)?false:null);
 
 const btn=(a,label,arg="",cls="")=>`<button data-a="${a}" data-v="${esc(arg)}" class="${cls}">${label}</button>`;
 const stat=(n,l)=>`<div class="card"><span class="big">${n}</span>${l}</div>`;
@@ -86,15 +94,15 @@ function logs(list){return list.map(w=>`<div class="card"><h2>${esc(w.type)}, ${
 
 const views={
 Dashboard(){
-  const todays=live().filter(h=>due(h,T)),done=todays.filter(h=>mark(h,T)).length,[cur,best]=streaks(s=>live().some(h=>mark(h,s))?true:false);
+  const todays=live().filter(h=>due(h,T)),done=todays.filter(h=>mark(h,T)).length,[cur,best]=streaks(s=>live().some(h=>!hours(h)&&mark(h,s))?true:false);
   const week=[6,5,4,3,2,1,0].map(i=>{const s=add(T,-i),l=live().filter(h=>due(h,s)||mark(h,s)),p=l.length?Math.round(l.filter(h=>mark(h,s)).length/l.length*100):0;return `<div>${p}%<i style="height:${p*.7}%"></i>${day(s).toLocaleDateString("en",{weekday:"short"})}</div>`}).join("");
   
-  const rows=todays.map(h=>{const m=mark(h,T);return `<div class="hrow">${btn("open",`<b>${esc(h.name)}</b><small>${esc(h.cat||"General")} · 🔥 ${hStreak(h)[0]} day streak, best ${hStreak(h)[1]}</small>`,h.id,"name")}${btn("tick",esc(label(h,m)),h.id,m?"pill":"pill wait")}</div>`}).join("");
+  const rows=todays.map(h=>{const m=mark(h,T);return `<div class="hrow">${btn("open",`<b>${esc(h.name)}</b><small>${esc(h.cat||"General")} · 🔥 ${hStreak(h)[0]} day streak, best ${hStreak(h)[1]}</small>`,h.id,"name")}${btn("tick",esc(label(h,m)),h.id,m?"pill":"pill wait")}${/corn/i.test(h.name)?btn("slip","I slipped",h.id):""}</div>`}).join("");
   return `<div class="brand"><b>MY DAILY</b><span class="pill">Your journey</span></div><h1>${prefs().name?esc(prefs().name)+", build":"Build"} better habits.</h1><p>${new Date().toLocaleDateString("en",{weekday:"long",month:"long",day:"numeric"})} · Your daily overview</p><div class="duo">${stat(done+"/"+todays.length,"Habits completed")}${stat(cur,"Day streak 🔥")}</div><p>${habits().length} habits in total, ${todays.length?Math.round(done/todays.length*100):0}% complete today, longest streak ${best}.</p><h2>Today’s habits</h2>${rows||"<p>Nothing scheduled yet. Add habits under My habits.</p>"}<div class="card"><h2>Last 7 days</h2><div class="week">${week}</div></div>`;
 },
 History(){
   const recent=[...Array(14).keys()].map(i=>add(T,-i)).flatMap(s=>habits().filter(h=>mark(h,s)).map(h=>`<p>${s}: ${esc(h.name)}</p>`)).slice(0,8).join("");
-  return `<h1>History</h1><div class="cards">${calendar()}<div class="card"><h2>Recent activity</h2>${recent||"<p>Your completed habits will appear here.</p>"}</div></div><h2>${sel}</h2><div class="cards">${live().filter(h=>sel<=T&&(due(h,sel)||mark(h,sel))).map(h=>card(h,sel)).join("")}${logs(workouts().filter(w=>w.date===sel))}</div>`;
+  return `<h1>History</h1><div class="card"><h2>Slips</h2><p>${slips().filter(x=>x.date>add(T,-30)).length} in the last 30 days, ${slips().length} in total</p>${[...slips()].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,30).map(x=>`<p>${esc(x.date)} ${esc(x.at)} ${esc(x.why)}</p>`).join("")}</div><div class="cards">${calendar()}<div class="card"><h2>Recent activity</h2>${recent||"<p>Your completed habits will appear here.</p>"}</div></div><h2>${sel}</h2><div class="cards">${live().filter(h=>sel<=T&&(due(h,sel)||mark(h,sel))).map(h=>card(h,sel)).join("")}${logs(workouts().filter(w=>w.date===sel))}</div>`;
 },
 "My habits"(){return `<h1>My habits</h1><div class="row">${btn("hedit","New habit","","go")}${btn("seed","Add suggested habits")}</div><div class="cards">${habits().map(h=>`<div class="card"><h2>${esc(h.icon||"⭐")} ${esc(h.name)}</h2><p>${h.off?"Archived":esc(h.cat||"General")}</p><div class="row">${btn("hedit","Edit",h.id)}${btn("arch",h.off?"Resume":"Archive",h.id)}${btn("hdel",armed===h.id?"Tap again to delete":"Delete",h.id)}</div></div>`).join("")}</div>`},
 Exercise(){
@@ -163,10 +171,11 @@ function timer(id){
 }
 const act={
 go:v=>{view=v},date:v=>{sel=v},mon:v=>{const d=day(sel);sel=iso(new Date(d.getFullYear(),d.getMonth()+ +v,1))},
-tick:v=>{const h=habits().find(x=>x.id===v),s=armedDate;if(counted(h)&&!mark(h,s))return act.open(v);setMark(h,s,mark(h,s)?0:1)},
+tick:v=>{const h=habits().find(x=>x.id===v),s=armedDate;if(hours(h)||slipped(h,s))return;if(counted(h)&&!mark(h,s))return act.open(v);setMark(h,s,mark(h,s)?0:1)},
 open:v=>{const h=habits().find(x=>x.id===v);if(/exercise|gym/i.test(h.name)){view="Exercise";return}
   const o=raw(h,armedDate)||{},hist=Object.keys(data).filter(k=>/^d\d/.test(k)).flatMap(k=>Object.entries(data[k]).filter(([i])=>i.startsWith(h.id+"_")).map(([i,x])=>[k.slice(1)+"-"+i.split("_")[1],x])).sort().reverse();
   open(`<h2>${esc(h.name)}</h2>`+field("Date","ld",armedDate,"date")+(o.q?`<p>Logged ${armedDate===T?"today":"that day"}: <b>${esc(o.q)}</b></p>`+sessions(o).map(x=>`<p>${esc(x.at)} ${esc(x.c)} ${esc(x.t)} ${esc(x.n)}</p>`).join(""):"")+field("How many this time (e.g. 2 pages)","lc")+field("Time this time (minutes:seconds)","lt")+`<div class="row"><button id="tb">Start timer</button><b id="tv">0:00</b></div>`+field("What you did","ln")+hist.slice(0,10).map(([s,x])=>`<p>${s}: ${esc(x.q||"done")} ${esc(x.n)}</p>`).join(""),()=>{const s=$("#ld").value,c=$("#lc").value.trim(),t=$("#lt").value.trim(),n=$("#ln").value;if(!s||s>T)return "Choose today or an earlier date.";
+    if(slipped(h,s))return "You recorded a slip on this date.";
     const prev=raw(h,s),list=prev&&prev!==1?sessions(prev):[];
     if(c||t||n)list.push({c,t,n,at:new Date().toLocaleTimeString("en",{hour:"numeric",minute:"2-digit"})});
     if(!list.length&&counted(h))return "Enter how many you did.";
@@ -254,6 +263,15 @@ async function start(){
     $("#out").onclick=()=>{keep(null);login()};
   }
 }
+act.slip=v=>{
+  const h=habits().find(x=>x.id===v),now=new Date().toTimeString().slice(0,5);
+  open(`<h2>Record a slip</h2><p>Being honest here helps you see your pattern.</p>`+field("Date","xd",T,"date")+field("Time","xt",now,"time")+field("What led to it? (bored, stressed, phone in bed…)","xw"),()=>{
+    const date=$("#xd").value;
+    if(!date||date>T)return "Choose today or an earlier date.";
+    put("prefs",{...prefs(),slips:[...slips(),{h:v,date,at:$("#xt").value,why:$("#xw").value.trim()}]});
+    setMark(h,date,0);
+  });
+};
 act.signout=()=>{keep(null);location.reload()};
 session?start():login();
 </script>
